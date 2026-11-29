@@ -1,13 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  BookOpen, Building2, ChevronDown, CircleHelp, FileBarChart, FolderTree, Gauge, KeyRound, LayoutGrid, LogOut,
-  Menu, Scale, Shield, Users, CalendarRange, History, SlidersHorizontal, ArrowDownToLine, ArrowUpFromLine,
-  ArrowLeftRight, FilePlus2, Upload, Contact, Landmark, Database, Layers,
+  BookOpen, Building2, ChevronDown, CircleHelp, FileBarChart, FileSpreadsheet, FolderTree, Gauge, KeyRound, LayoutGrid, LogOut,
+  Menu, Scale, Shield, TrendingUp, Users, CalendarRange, History, SlidersHorizontal, ArrowDownToLine, ArrowUpFromLine,
+  ArrowLeftRight, FilePlus2, Upload, Contact, Landmark, Database, Layers, Wallet,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { cx } from "@/lib/format";
@@ -16,7 +16,7 @@ import { BrandMark } from "./BrandMark";
 import { ChangePasswordDrawer } from "./ChangePasswordDrawer";
 import { useToast } from "./ui";
 
-type NavItem = { label: string; href?: string; icon: React.ComponentType<{ size?: number }>; permission?: string; superAdmin?: boolean; later?: string };
+type NavItem = { label: string; href?: string; icon: React.ComponentType<{ size?: number; className?: string }>; permission?: string; superAdmin?: boolean; later?: string };
 type NavGroup = { label: string; items: NavItem[] };
 
 export const NAV: NavGroup[] = [
@@ -27,6 +27,7 @@ export const NAV: NavGroup[] = [
       { label: "Operation Admin", href: "/operations", icon: LayoutGrid },
       { label: "Chart of Accounts", href: "/accounts", icon: FolderTree, permission: "accounts.view" },
       { label: "Opening Balance", href: "/opening-balances", icon: Scale, permission: "opening_balances.view" },
+      { label: "All Transactions", href: "/transactions/all", icon: History, permission: "vouchers.view" },
       { label: "Receive Transaction", href: "/transactions/receive", icon: ArrowDownToLine, permission: "vouchers.view" },
       { label: "Payment Transaction", href: "/transactions/payment", icon: ArrowUpFromLine, permission: "vouchers.view" },
       { label: "Transfer Transaction", href: "/transactions/transfer", icon: ArrowLeftRight, permission: "vouchers.view" },
@@ -35,7 +36,23 @@ export const NAV: NavGroup[] = [
       { label: "Customer and Supplier Ledgers", href: "/ledgers", icon: Contact, permission: "reports.view" },
     ],
   },
-  { label: "Reports", items: [{ label: "Report Admin", href: "/reports", icon: FileBarChart, permission: "reports.view" }] },
+  {
+    label: "Reports",
+    items: [
+      { label: "Report Admin", href: "/reports", icon: FileBarChart, permission: "reports.view" },
+      { label: "Trial Balance (Posting Heads)", href: "/reports?report=trial-balance-posting", icon: FileSpreadsheet, permission: "reports.view" },
+      { label: "Trial Balance (Group Heads)", href: "/reports?report=trial-balance-group", icon: Layers, permission: "reports.view" },
+      { label: "Profit & Loss Statement", href: "/reports?report=profit-loss", icon: TrendingUp, permission: "reports.view" },
+      { label: "Balance Sheet", href: "/reports?report=balance-sheet", icon: Scale, permission: "reports.view" },
+      { label: "General Ledger Report", href: "/reports?report=general-ledger", icon: BookOpen, permission: "reports.view" },
+      { label: "Customer / Supplier Ledger", href: "/reports?report=party-ledger", icon: Contact, permission: "reports.view" },
+      { label: "Customer / Supplier Balances", href: "/reports?report=party-balances", icon: Wallet, permission: "reports.view" },
+      { label: "Receivable/Receive Txn. Voucher", href: "/reports?report=receive-voucher", icon: ArrowDownToLine, permission: "reports.view" },
+      { label: "Payable/Payment Txn. Voucher", href: "/reports?report=payment-voucher", icon: ArrowUpFromLine, permission: "reports.view" },
+      { label: "Transfer Transaction Voucher", href: "/reports?report=transfer-voucher", icon: ArrowLeftRight, permission: "reports.view" },
+      { label: "Chart of Accounts Report", href: "/reports?report=chart-of-accounts", icon: FolderTree, permission: "reports.view" },
+    ],
+  },
   {
     label: "Settings",
     items: [
@@ -51,6 +68,18 @@ export const NAV: NavGroup[] = [
   },
   { label: "Platform", items: [{ label: "Organizations", href: "/admin/organizations", icon: Landmark, superAdmin: true }] },
 ];
+
+function isNavItemActive(href: string | undefined, pathname: string, reportParam: string | null) {
+  if (!href) return false;
+  if (href.includes("?")) {
+    const current = reportParam ? `${pathname}?report=${reportParam}` : pathname;
+    return current === href;
+  }
+  if (href === "/reports") {
+    return pathname === "/reports" && !reportParam;
+  }
+  return pathname === href || pathname.startsWith(href + "/");
+}
 
 export function useNav() {
   const { me, can } = useSession();
@@ -71,6 +100,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const { me } = useSession();
   const nav = useNav();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const reportParam = searchParams.get("report");
   const router = useRouter();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -80,18 +111,25 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const branding = me.branding;
 
-  const current = nav.flatMap((g) => g.items).find((i) => i.href && pathname.startsWith(i.href));
+  const current = nav.flatMap((g) => g.items).find((i) => isNavItemActive(i.href, pathname, reportParam));
   useEffect(() => {
     document.title = `${current?.label ?? "Home"} | ${branding.app_name}`;
   }, [current, branding.app_name]);
-  useEffect(() => setMobileOpen(false), [pathname]);
+  useEffect(() => setMobileOpen(false), [pathname, reportParam]);
 
   async function signOut() {
     try {
-      await api("/auth/logout", { method: "POST" });
+      const res = await api<{ message: string; sso_logout_url?: string | null }>("/auth/logout", { method: "POST" });
+      if (res?.sso_logout_url) {
+        queryClient.clear();
+        window.location.href = res.sso_logout_url;
+        return;
+      }
+    } catch {
+      // ignore error during sign out
     } finally {
       queryClient.clear();
-      router.replace("/login");
+      router.replace("/login?local=1");
     }
   }
 
@@ -117,10 +155,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           <ul className="space-y-0.5">
             {group.items.map((item) => {
               const Icon = item.icon;
-              const active = item.href && (pathname === item.href || pathname.startsWith(item.href + "/"));
+              const active = isNavItemActive(item.href, pathname, reportParam);
               const content = (
                 <>
-                  <Icon size={17} />
+                  <Icon size={17} className="shrink-0" />
                   {!collapsed && <span className="flex-1 truncate">{item.label}</span>}
                   {!collapsed && item.later && <span className="badge bg-gray-100 text-[10px] text-gray-500">{item.later}</span>}
                 </>
@@ -340,4 +378,3 @@ function OrganizationPicker({ onPick }: { onPick: (id: number) => void }) {
     </div>
   );
 }
-

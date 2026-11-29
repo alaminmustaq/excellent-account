@@ -3,11 +3,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Download, Plus, Search } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ErrorBox, PageHeader, Spinner } from "@/components/ui";
 import { api } from "@/lib/api";
 import { downloadCsv } from "@/lib/csv";
 import { formatDate, formatNumber } from "@/lib/format";
+import { useAccounts } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 import { SOURCE_LABEL, useTypes, type Page, type Voucher } from "@/lib/vouchers";
 import { EntryForm } from "./EntryForm";
@@ -31,6 +32,8 @@ export function VoucherWorkspace({ kind, sources, title, description, newLabel }
   const router = useRouter();
   const params = useSearchParams();
   const types = useTypes();
+  const accounts = useAccounts();
+  const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
   const [filters, setFilters] = useState({ status: "", from: "", to: "", transaction_type_id: "", search: "", office_id: "all" });
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -59,6 +62,26 @@ export function VoucherWorkspace({ kind, sources, title, description, newLabel }
   const moduleTypes = (types.data ?? []).filter((t) => kind === "entry" || t.module === kind || (kind === "transfer" && t.module === "journal"));
   const set = (patch: Partial<typeof filters>) => { setFilters((f) => ({ ...f, ...patch })); setPage(1); };
   const isMoney = kind === "receive" || kind === "payment";
+
+  const renderAccountCell = (acc?: { id: number; code: string; title: string } | null) => {
+    if (!acc) return null;
+    const full = accountById.get(acc.id);
+    const parent = full?.parent_id ? accountById.get(full.parent_id) : undefined;
+    return (
+      <div className="min-w-0">
+        <span className="block truncate" title={acc.title}>{acc.title}</span>
+        <span className="flex items-start justify-between gap-2 text-[11px] text-gray-500">
+          <span className="shrink-0 tabular">{acc.code}</span>
+          {parent && (
+            <span className="min-w-0 text-right leading-tight">
+              <span className="block truncate">Control: {parent.title}</span>
+              <span className="block tabular">{parent.code}</span>
+            </span>
+          )}
+        </span>
+      </div>
+    );
+  };
 
   function closeDetail() {
     setViewing(null);
@@ -134,7 +157,10 @@ export function VoucherWorkspace({ kind, sources, title, description, newLabel }
                     {kind === "entry" && <td>{SOURCE_LABEL[v.source]}</td>}
                     <td>{v.transaction_type?.name}</td>
                     {!isMoney && (
-                      <><td className="max-w-56 truncate" title={v.debit_account?.title}>{v.debit_account?.title}</td><td className="max-w-56 truncate" title={v.credit_account?.title}>{v.credit_account?.title}</td></>
+                      <>
+                        <td className="max-w-64">{renderAccountCell(v.debit_account)}</td>
+                        <td className="max-w-64">{renderAccountCell(v.credit_account)}</td>
+                      </>
                     )}
                     <td className="text-right tabular">{formatNumber(isMoney ? v.net_amount : v.total_amount, p)}</td>
                     <td><VoucherStatus voucher={v} /></td>

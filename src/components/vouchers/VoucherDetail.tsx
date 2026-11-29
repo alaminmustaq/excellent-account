@@ -2,10 +2,11 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Pencil, Printer, RotateCcw, Trash2, XCircle } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { ConfirmDialog, Drawer, ErrorBox, Field, Spinner, useToast } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
 import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
+import { useAccounts } from "@/lib/queries";
 import { useSession } from "@/lib/session";
 import { SOURCE_LABEL, today, type Voucher } from "@/lib/vouchers";
 import { VoucherStatus } from "./VoucherStatus";
@@ -15,6 +16,8 @@ export function VoucherDetail({ id, onClose, onEdit, onOpen }: { id: number; onC
   const { me } = useSession();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const accounts = useAccounts();
+  const accountById = useMemo(() => new Map((accounts.data ?? []).map((a) => [a.id, a])), [accounts.data]);
   const q = useQuery({ queryKey: ["voucher", id], queryFn: () => api<{ data: Voucher }>(`/vouchers/${id}`).then((r) => r.data) });
   const [action, setAction] = useState<"verify" | "reject" | "reverse" | "delete" | null>(null);
   const [reason, setReason] = useState("");
@@ -33,6 +36,7 @@ export function VoucherDetail({ id, onClose, onEdit, onOpen }: { id: number; onC
         await api(`/vouchers/${v.id}`, { method: "DELETE" });
         toast.success(`Voucher ${v.voucher_no} deleted.`);
         await queryClient.invalidateQueries({ queryKey: ["vouchers"] });
+        queryClient.invalidateQueries({ queryKey: ["kpis"] });
         onClose();
         return;
       }
@@ -59,14 +63,15 @@ export function VoucherDetail({ id, onClose, onEdit, onOpen }: { id: number; onC
   const debit = (v?.lines ?? []).reduce((s, l) => s + l.debit, 0);
   const credit = (v?.lines ?? []).reduce((s, l) => s + l.credit, 0);
   const can = v?.can;
+  const hasOuterTransaction = Boolean(v?.outer_transaction_id);
 
   return (
     <Drawer open title={v ? `Voucher ${v.voucher_no}` : "Voucher"} onClose={onClose} size="lg"
       footer={v && (
         <>
           <a className="btn btn-secondary mr-auto" href={`/print/voucher/${v.id}`} target="_blank" rel="noreferrer"><Printer size={15} /> Print</a>
-          {can?.delete && <button className="btn btn-danger" onClick={() => setAction("delete")}><Trash2 size={15} /> Delete</button>}
-          {can?.edit && <button className="btn btn-secondary" onClick={() => onEdit(v)}><Pencil size={15} /> Edit</button>}
+          {can?.delete && !hasOuterTransaction && <button className="btn btn-danger" onClick={() => setAction("delete")}><Trash2 size={15} /> Delete</button>}
+          {can?.edit && !hasOuterTransaction && <button className="btn btn-secondary" onClick={() => onEdit(v)}><Pencil size={15} /> Edit</button>}
           {can?.reject && <button className="btn btn-danger" onClick={() => setAction("reject")}><XCircle size={15} /> Reject</button>}
           {can?.verify && <button className="btn btn-primary" onClick={() => setAction("verify")}><CheckCircle2 size={15} /> Verify</button>}
           {can?.reverse && <button className="btn btn-secondary" onClick={() => setAction("reverse")}><RotateCcw size={15} /> Reverse</button>}
@@ -80,7 +85,7 @@ export function VoucherDetail({ id, onClose, onEdit, onOpen }: { id: number; onC
             {v.transaction_type && <span className="badge bg-gray-100 text-gray-700">{v.transaction_type.name}</span>}
           </div>
           {v.rejection_reason && v.status === "draft" && (
-            <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">Rejected: {v.rejection_reason}. {can?.edit ? "Correct it and save again; it then goes back for verification." : "It cannot be verified until its maker corrects it and saves it again."}</p>
+            <p className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-800">Rejected: {v.rejection_reason}. {can?.edit && !hasOuterTransaction ? "Correct it and save again; it then goes back for verification." : "It cannot be verified until its maker corrects it and saves it again."}</p>
           )}
           {v.status === "draft" && can?.is_maker && !can.verify && (
             <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">You created or last changed this voucher, so another person must verify it.</p>
@@ -112,16 +117,32 @@ export function VoucherDetail({ id, onClose, onEdit, onOpen }: { id: number; onC
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {(v.lines ?? []).map((l) => (
-                  <tr key={l.id}>
-                    <td>
-                      <span className="block">{l.account?.title}</span>
-                      <span className="block text-xs text-gray-500 tabular">{l.account?.code}{l.deduction_type && ` . ${l.deduction_type}`}{l.cost_center && ` . ${l.cost_center.name}`}</span>
-                    </td>
-                    <td className="text-right tabular">{l.debit ? formatNumber(l.debit, p) : ""}</td>
-                    <td className="text-right tabular">{l.credit ? formatNumber(l.credit, p) : ""}</td>
-                  </tr>
-                ))}
+                {(v.lines ?? []).map((l) => {
+                  const fullAcc = l.account ? accountById.get(l.account.id) : undefined;
+                  const parentAcc = fullAcc?.parent_id ? accountById.get(fullAcc.parent_id) : undefined;
+                  return (
+                    <tr key={l.id}>
+                      <td>
+                        <span className="block">{l.account?.title}</span>
+                        <span className="flex items-start justify-between gap-3 text-xs text-gray-500">
+                          <span className="tabular">
+                            {l.account?.code}
+                            {l.deduction_type && ` . ${l.deduction_type}`}
+                            {l.cost_center && ` . ${l.cost_center.name}`}
+                          </span>
+                          {parentAcc && (
+                            <span className="min-w-0 text-right leading-tight">
+                              <span className="block truncate">Control: {parentAcc.title}</span>
+                              <span className="block tabular">{parentAcc.code}</span>
+                            </span>
+                          )}
+                        </span>
+                      </td>
+                      <td className="text-right tabular">{l.debit ? formatNumber(l.debit, p) : ""}</td>
+                      <td className="text-right tabular">{l.credit ? formatNumber(l.credit, p) : ""}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
               <tfoot>
                 <tr className="bg-gray-50 font-semibold">
@@ -146,7 +167,7 @@ export function VoucherDetail({ id, onClose, onEdit, onOpen }: { id: number; onC
 
       <ConfirmDialog
         open={action !== null && v !== undefined}
-        title={action === "verify" ? "Verify this voucher?" : action === "reject" ? "Reject this voucher" : action === "reverse" ? "Reverse this voucher" : "Delete this draft?"}
+        title={action === "verify" ? "Verify this voucher?" : action === "reject" ? "Reject this voucher" : action === "reverse" ? "Reverse this voucher" : v?.status === "verified" ? "Delete this approved voucher?" : "Delete this draft?"}
         confirmLabel={action === "verify" ? "Verify" : action === "reject" ? "Reject" : action === "reverse" ? "Reverse" : "Delete"}
         danger={action === "reject" || action === "delete"}
         busy={busy}

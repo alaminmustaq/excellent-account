@@ -50,6 +50,7 @@ export type Voucher = {
   voucher_no: string;
   voucher_date: string;
   source: "receive" | "payment" | "transfer" | "entry" | "upload" | "reversal";
+  outer_transaction_id?: string | null;
   status: "draft" | "verified" | "reversed";
   transaction_type: { id: number; code: number; name: string } | null;
   transaction_definition: { id: number; name: string } | null;
@@ -130,6 +131,7 @@ export function usePostingAccounts(underIds?: number[] | null) {
     };
     return all.filter(
       (a) =>
+        a.is_posting &&
         a.status === "active" &&
         (!a.office_id || !me.office_id || a.office_id === me.office_id) &&
         (!underIds || underIds.length === 0 || underIds.some((id) => isUnder(a, id))),

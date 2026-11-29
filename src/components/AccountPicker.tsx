@@ -169,9 +169,14 @@ export function AccountPicker({
                   {a.title} {a.gl_id && <span className="text-gray-500">({a.gl_id})</span>}
                   {a.office && !a.office.is_head_office && <span className="ml-1.5 rounded bg-brand-50 px-1 py-0.5 text-[10px] font-normal text-brand-700">[{a.office.name}]</span>}
                 </span>
-                <span className="flex justify-between gap-3 text-[11px] text-gray-500">
-                  <span className="tabular">{a.code}</span>
-                  {parent && <span className="truncate">Control: {parent.title}</span>}
+                <span className="flex items-start justify-between gap-3 text-[11px] text-gray-500">
+                  <span className="shrink-0 tabular">{a.code}</span>
+                  {parent && (
+                    <span className="min-w-0 text-right leading-tight">
+                      <span className="block truncate">Control: {parent.title}</span>
+                      <span className="block tabular">{parent.code}</span>
+                    </span>
+                  )}
                 </span>
               </li>
             );
