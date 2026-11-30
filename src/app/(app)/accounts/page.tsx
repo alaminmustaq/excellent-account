@@ -11,6 +11,7 @@ import { useSession } from "@/lib/session";
 type Mode = { kind: "create"; parentId?: number | null } | { kind: "edit"; id: number } | null;
 
 
+
 export default function ChartOfAccountsPage() {
   const { can } = useSession();
   const accounts = useAccounts();
